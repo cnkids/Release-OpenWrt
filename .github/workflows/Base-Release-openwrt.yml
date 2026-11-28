@@ -136,7 +136,18 @@ jobs:
           echo "::error::golang feed 版本 $FEED_GO 低于 go.mod 要求 $REQ，编译必然失败"
           exit 1
         fi
-        echo "OK: feed $FEED_GO >= 要求 $REQ"
+        # xray-core 的源码包里没有 go.mod，只能查上游，避免它 bump 后这里静默失配
+        XRAY_MK=openwrt/feeds/helloworld/xray-core/Makefile
+        if [ -f "$XRAY_MK" ]; then
+          XRAY_VER=$(sed -n 's/^PKG_VERSION:=//p' "$XRAY_MK" | head -1)
+          XRAY_REQ=$(curl -fsSL --max-time 20 "https://raw.githubusercontent.com/XTLS/Xray-core/v${XRAY_VER}/go.mod" 2>/dev/null | sed -n 's/^go //p' | head -1 || true)
+          echo "xray-core ${XRAY_VER} 要求 go: ${XRAY_REQ:-unknown}"
+          if [ -n "${XRAY_REQ:-}" ] && [ "$(printf '%s\n%s\n' "$FEED_GO" "$XRAY_REQ" | sort -V | tail -1)" != "$FEED_GO" ]; then
+            echo "::error::golang feed $FEED_GO 低于 xray-core $XRAY_VER 要求的 $XRAY_REQ，请上调 diy-release2.sh 里的 GOLANG_BRANCH"
+            exit 1
+          fi
+        fi
+        echo "OK: feed $FEED_GO >= 要求 $REQ / xray ${XRAY_REQ:-n/a}"
 
     - name: SSH connection to Actions
       uses: P3TERX/ssh2actions@v1.0.0
