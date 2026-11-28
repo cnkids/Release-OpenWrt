@@ -56,7 +56,14 @@ jobs:
         DEBIAN_FRONTEND: noninteractive
       run: |
         sudo -E apt-get -qq update
-        sudo -E apt-get -qq install $(curl -fsSL git.io/depends-ubuntu-2004) gcc-multilib g++-multilib
+        # 依赖清单改为显式列出（git.io/depends-ubuntu-2004 已失效，curl 会拿不到列表导致依赖装不全）
+        sudo -E apt-get -qq install -y \
+          build-essential clang flex bison g++ gawk gettext git \
+          gcc-multilib g++-multilib \
+          libncurses-dev libssl-dev libelf-dev zlib1g-dev \
+          rsync unzip zlib1g-dev file wget curl bc cpio p7zip-full \
+          swig libtool autoconf automake autopoint texinfo \
+          device-tree-compiler python3-distutils
         sudo -E apt-get -qq autoremove --purge
         sudo -E apt-get -qq clean
         sudo timedatectl set-timezone "$TZ"
@@ -64,12 +71,15 @@ jobs:
         sudo chown $USER:$GROUPS /workdir
 
     # ================================================================
-    # ★ 安装最新的 Go（1.24.x），覆盖系统自带的
+    # ★ 安装 Go 1.27（xray-core 26.x 的 go.mod 要求 go >= 1.27）
+    #   注意：openwrt 编译时用的是 feeds 里 golang/host 自建的 Go，
+    #   这里的版本必须 >= 源码里所有 go.mod 的 go 指令，否则
+    #   GOTOOLCHAIN=local + GOENV=off 会直接报 "requires go >= x"
     # ================================================================
-    - name: Install latest Go
+    - name: Install Go
       uses: actions/setup-go@v5
       with:
-        go-version: '1.24'
+        go-version: '1.27'
         check-latest: true
 
     - name: Verify Go version
@@ -98,31 +108,6 @@ jobs:
     - name: Install feeds
       run: cd openwrt && ./scripts/feeds install -a -p luci
 
-    # ================================================================
-    # ★ 强制所有 Go 编译使用我们安装的 Go 并启用 auto 模式
-    # ================================================================
-    - name: Override Go toolchain and policy
-      run: |
-        # 修改 golang-build.sh，指向我们安装的 Go
-        GOLANG_SH=openwrt/feeds/packages/lang/golang/golang-build.sh
-        if [ -f "$GOLANG_SH" ]; then
-          # 将 GOTOOLCHAIN=local 改为 auto
-          sed -i 's/GOTOOLCHAIN=local/GOTOOLCHAIN=auto/g' "$GOLANG_SH"
-          # 强制使用我们安装的 go 二进制
-          sed -i "s|/usr/bin/env bash|/usr/bin/env PATH=${HOME}/go/bin:${PATH} bash|" "$GOLANG_SH"
-          echo "Patched golang-build.sh"
-        else
-          echo "golang-build.sh not found, searching..."
-          find openwrt -name golang-build.sh -exec sed -i 's/GOTOOLCHAIN=local/GOTOOLCHAIN=auto/g' {} \;
-          find openwrt -name golang-build.sh -exec sed -i "s|/usr/bin/env bash|/usr/bin/env PATH=${HOME}/go/bin:${PATH} bash|" {} \;
-        fi
-
-        # 同样处理任何其他引用 local 的文件
-        find openwrt -name "*.mk" -exec sed -i 's/GOTOOLCHAIN=local/GOTOOLCHAIN=auto/g' {} \;
-
-        # 确保 PATH 在后续步骤中优先使用新 Go
-        echo "${HOME}/go/bin" >> $GITHUB_PATH
-
     - name: Load custom configuration
       run: |
         [ -e files ] && mv files openwrt/files
@@ -130,6 +115,28 @@ jobs:
         chmod +x $DIY_P2_SH
         cd openwrt
         $GITHUB_WORKSPACE/$DIY_P2_SH
+
+    # ================================================================
+    # ★ 校验 feeds 里的 golang 版本是否够用（diy-release2.sh 已把
+    #   golang feed 换成与 xray-core 要求匹配的 27.x）。不等就直接失败，
+    #   避免跑到一小时后才报 "requires go >= 1.27"。
+    # ================================================================
+    - name: Verify Go toolchain against go.mod requirements
+      run: |
+        GO_MK=openwrt/feeds/packages/lang/golang/golang/Makefile
+        [ -f "$GO_MK" ] || { echo "::error::golang feed 缺失：$GO_MK"; exit 1; }
+        FEED_GO=$(sed -n 's/^GO_VERSION_MAJOR_MINOR:=//p' "$GO_MK" | head -1)
+        echo "golang feed version: ${FEED_GO:-unknown}"
+        [ -n "$FEED_GO" ] || { echo "::error::读不到 golang feed 版本号"; exit 1; }
+        # 收集源码里所有 go.mod 的 go 指令，取最高版本做比较
+        REQ=$(find openwrt/feeds openwrt/package -name go.mod -exec grep -h -m1 '^go ' {} \; 2>/dev/null \
+              | awk '{print $2}' | sort -V | tail -1)
+        echo "最高 go.mod 要求: ${REQ:-none}"
+        if [ -n "$REQ" ] && [ "$(printf '%s\n%s\n' "$FEED_GO" "$REQ" | sort -V | tail -1)" != "$FEED_GO" ]; then
+          echo "::error::golang feed 版本 $FEED_GO 低于 go.mod 要求 $REQ，编译必然失败"
+          exit 1
+        fi
+        echo "OK: feed $FEED_GO >= 要求 $REQ"
 
     - name: SSH connection to Actions
       uses: P3TERX/ssh2actions@v1.0.0
@@ -200,18 +207,21 @@ jobs:
 
     - name: Upload firmware to cowtransfer
       id: cowtransfer
+      # 网盘服务不稳定，失败不阻断后续 Release 上传
+      continue-on-error: true
       if: steps.organize.outputs.status == 'success' && env.UPLOAD_COWTRANSFER == 'true' && !cancelled()
       run: |
-        curl -fsSL git.io/file-transfer | sh
+        curl -fsSL https://raw.githubusercontent.com/Mikubill/transfer/master/install.sh | sh
         ./transfer cow --block 2621440 -s -p 64 --no-progress ${FIRMWARE} 2>&1 | tee cowtransfer.log
         echo "::warning file=cowtransfer.com::$(cat cowtransfer.log | grep https)"
         echo "url=$(cat cowtransfer.log | grep https | cut -f3 -d' ')" >> $GITHUB_OUTPUT
 
     - name: Upload firmware to WeTransfer
       id: wetransfer
+      continue-on-error: true
       if: steps.organize.outputs.status == 'success' && env.UPLOAD_WETRANSFER == 'true' && !cancelled()
       run: |
-        curl -fsSL git.io/file-transfer | sh
+        curl -fsSL https://raw.githubusercontent.com/Mikubill/transfer/master/install.sh | sh
         ./transfer wet -s -p 16 --no-progress ${FIRMWARE} 2>&1 | tee wetransfer.log
         echo "::warning file=wetransfer.com::$(cat wetransfer.log | grep https)"
         echo "url=$(cat wetransfer.log | grep https | cut -f3 -d' ')" >> $GITHUB_OUTPUT

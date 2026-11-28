@@ -8,9 +8,12 @@
 #
 
 # ========== 1. 升级 Golang（确保 Xray-core 能编译） ==========
-# 虽然你的 LEDE 版本 > 21.02，但强制升级到 1.23 确保万无一失
+# 必须 >= xray-core 的 go.mod 要求（当前 26.x 要求 go 1.27），
+# 所以 feed 用 27.x，配置里 GOTOOLCHAIN=local + GOENV=off 才不会报版本不足。
+# 升级 xray 版本后如果 go.mod 要求更高，这里的分支号要同步上调。
+GOLANG_BRANCH=27.x
 rm -rf feeds/packages/lang/golang
-git clone https://github.com/sbwml/packages_lang_golang -b 23.x feeds/packages/lang/golang
+git clone --depth 1 https://github.com/sbwml/packages_lang_golang -b "$GOLANG_BRANCH" feeds/packages/lang/golang
 
 # ========== 2. 修复 Samba36 配置（避免无效参数） ==========
 sed -i 's/invalid/# invalid/g' package/network/services/samba36/files/smb.conf.template
