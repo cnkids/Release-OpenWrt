@@ -225,7 +225,7 @@ jobs:
         curl -fsSL https://raw.githubusercontent.com/Mikubill/transfer/master/install.sh | sh
         ./transfer cow --block 2621440 -s -p 64 --no-progress ${FIRMWARE} 2>&1 | tee cowtransfer.log
         echo "::warning file=cowtransfer.com::$(cat cowtransfer.log | grep https)"
-        echo "url=$(cat cowtransfer.log | grep https | cut -f3 -d' ')" >> $GITHUB_OUTPUT
+        echo "url=$(grep -ohE 'https://[^ ]+' cowtransfer.log | head -1)" >> $GITHUB_OUTPUT
 
     - name: Upload firmware to WeTransfer
       id: wetransfer
@@ -235,7 +235,7 @@ jobs:
         curl -fsSL https://raw.githubusercontent.com/Mikubill/transfer/master/install.sh | sh
         ./transfer wet -s -p 16 --no-progress ${FIRMWARE} 2>&1 | tee wetransfer.log
         echo "::warning file=wetransfer.com::$(cat wetransfer.log | grep https)"
-        echo "url=$(cat wetransfer.log | grep https | cut -f3 -d' ')" >> $GITHUB_OUTPUT
+        echo "url=$(grep -ohE 'https://[^ ]+' wetransfer.log | head -1)" >> $GITHUB_OUTPUT
 
     - name: Generate release tag
       id: tag
@@ -243,8 +243,12 @@ jobs:
       run: |
         echo "release_tag=$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
         touch release.txt
-        [ $UPLOAD_COWTRANSFER = true ] && echo "🔗 [Cowtransfer](${{ steps.cowtransfer.outputs.url }})" >> release.txt
-        [ $UPLOAD_WETRANSFER = true ] && echo "🔗 [WeTransfer](${{ steps.wetransfer.outputs.url }})" >> release.txt
+        # 网盘没拿到链接时不留空的 [名称]() 占位
+        [ "$UPLOAD_COWTRANSFER" = true ] && [ -n "${{ steps.cowtransfer.outputs.url }}" ] \
+          && echo "🔗 [Cowtransfer](${{ steps.cowtransfer.outputs.url }})" >> release.txt
+        [ "$UPLOAD_WETRANSFER" = true ] && [ -n "${{ steps.wetransfer.outputs.url }}" ] \
+          && echo "🔗 [WeTransfer](${{ steps.wetransfer.outputs.url }})" >> release.txt
+        true
         echo "status=success" >>$GITHUB_OUTPUT
 
     - name: Upload firmware to release
