@@ -106,7 +106,15 @@ jobs:
       run: cd openwrt && ./scripts/feeds update -a
 
     - name: Install feeds
-      run: cd openwrt && ./scripts/feeds install -a -p luci
+      run: |
+        cd openwrt
+        ./scripts/feeds install -a -p luci
+        # scripts/feeds 里 -p 会把 -a 限制在指定 feed 内（install() 的
+        # "$opts{p} eq $f->[1]"），所以 luci 那圈装完后必须再单独装 helloworld，
+        # 否则 helloworld 的包（luci-app-ssr-plus、shadowsocks-* 等）根本不在
+        # 源码树里，defconfig 会把对应的 CONFIG_PACKAGE_* 静默丢掉。
+        # 重复包名会被 feeds 跳过（install_src 见到 $installed 直接 return），不会冲突。
+        ./scripts/feeds install -a -p helloworld
 
     - name: Load custom configuration
       run: |
@@ -171,6 +179,26 @@ jobs:
         make download -j8
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
+
+    # defconfig 对依赖不满足的包是静默丢弃的（feed 没装/符号写错都表现为“包没了但不报错”），
+    # 这里点名校验，缺一个就在几分钟内失败，不用等编译一小时
+    - name: Verify key packages selected
+      run: |
+        cd openwrt
+        miss=0
+        for p in luci-app-ssr-plus shadowsocks-libev-ss-server shadowsocks-rust-ssserver \
+                 shadowsocks-rust-sslocal shadowsocksr-libev-ssr-server xray-core v2ray-plugin; do
+          if grep -qx "CONFIG_PACKAGE_${p}=y" .config; then
+            echo "OK  $p"
+          else
+            echo "::error::$p 没进 .config（feed 未安装 / 符号名失效 / 依赖不满足）"
+            miss=1
+          fi
+        done
+        for s in luci-app-ssr-plus_INCLUDE_Shadowsocks_Rust_Server luci-app-ssr-plus_INCLUDE_Shadowsocks_Rust_Client; do
+          grep -qx "CONFIG_PACKAGE_${s}=y" .config || { echo "::error::$s 未生效"; miss=1; }
+        done
+        [ "$miss" = 0 ] || exit 1
 
     # 删除旧的构建目录，防止使用旧缓存
     - name: Clean old build artifacts
