@@ -137,13 +137,15 @@ jobs:
           exit 1
         fi
         # xray-core 的源码包里没有 go.mod，只能查上游，避免它 bump 后这里静默失配
-        XRAY_MK=openwrt/feeds/helloworld/xray-core/Makefile
+        # 优先读 packages feed 那份（同名包以 feeds.conf 靠前的为准，helloworld 的总被覆盖）
+        XRAY_MK=openwrt/feeds/packages/net/xray-core/Makefile
+        [ -f "$XRAY_MK" ] || XRAY_MK=openwrt/feeds/helloworld/xray-core/Makefile
         if [ -f "$XRAY_MK" ]; then
           XRAY_VER=$(sed -n 's/^PKG_VERSION:=//p' "$XRAY_MK" | head -1)
           XRAY_REQ=$(curl -fsSL --max-time 20 "https://raw.githubusercontent.com/XTLS/Xray-core/v${XRAY_VER}/go.mod" 2>/dev/null | sed -n 's/^go //p' | head -1 || true)
           echo "xray-core ${XRAY_VER} 要求 go: ${XRAY_REQ:-unknown}"
           if [ -n "${XRAY_REQ:-}" ] && [ "$(printf '%s\n%s\n' "$FEED_GO" "$XRAY_REQ" | sort -V | tail -1)" != "$FEED_GO" ]; then
-            echo "::error::golang feed $FEED_GO 低于 xray-core $XRAY_VER 要求的 $XRAY_REQ，请上调 diy-release2.sh 里的 GOLANG_BRANCH"
+            echo "::error::golang feed $FEED_GO 低于 xray-core $XRAY_VER 要求的 $XRAY_REQ（diy-release2.sh 是自动推导分支的，多半是 sbwml/packages_lang_golang 还没出对应分支）"
             exit 1
           fi
         fi

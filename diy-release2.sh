@@ -8,12 +8,33 @@
 #
 
 # ========== 1. 升级 Golang（确保 Xray-core 能编译） ==========
-# 必须 >= xray-core 的 go.mod 要求（当前 26.x 要求 go 1.27），
-# 所以 feed 用 27.x，配置里 GOTOOLCHAIN=local + GOENV=off 才不会报版本不足。
-# 升级 xray 版本后如果 go.mod 要求更高，这里的分支号要同步上调。
-GOLANG_BRANCH=27.x
+# 配置里是 GOTOOLCHAIN=local + GOENV=off，所以 golang feed 的版本必须
+# >= 上游 go.mod 的 go 指令，否则直接报 "requires go >= x"。
+# 分支号从 xray 上游 go.mod 自动推导（取 >= 要求的最低可用分支），
+# xray bump 之后不用手改这里。
+GO_FEED_URL=https://github.com/sbwml/packages_lang_golang
+# 实际参与编译的是 feeds.conf 里靠前的同名包（packages feed 自带 xray-core，
+# helloworld 的会被同名覆盖，所以优先读 packages 那份）
+XRAY_MK=feeds/packages/net/xray-core/Makefile
+[ -f "$XRAY_MK" ] || XRAY_MK=feeds/helloworld/xray-core/Makefile
+XRAY_VER=$(sed -n 's/^PKG_VERSION:=//p' "$XRAY_MK" 2>/dev/null | head -1)
+REQ_GO=$(curl -fsSL --max-time 20 "https://raw.githubusercontent.com/XTLS/Xray-core/v${XRAY_VER}/go.mod" 2>/dev/null \
+         | sed -n 's/^go //p' | head -1)
+REQ_MINOR=$(printf '%s' "$REQ_GO" | cut -d. -f2)
+AVAIL=$(git ls-remote --heads "$GO_FEED_URL" 2>/dev/null \
+        | sed -n 's#.*refs/heads/\([0-9][0-9]*\)\.x$#\1#p' | sort -n | uniq)
+if [ -n "$REQ_MINOR" ] && [ -n "$AVAIL" ]; then
+    PICK=$(printf '%s\n' "$AVAIL" | awk -v r="$REQ_MINOR" '$1+0 >= r+0' | head -1)
+fi
+if [ -z "${PICK:-}" ]; then
+    PICK=$(printf '%s\n' "$AVAIL" | tail -1)
+    echo "::warning::没能从上游推导 golang 分支（xray ${XRAY_VER:-未知}，要求 go ${REQ_GO:-未知}），退到可用的最高分支"
+fi
+PICK=${PICK:-27}
+GOLANG_BRANCH="${PICK}.x"
+echo "xray ${XRAY_VER:-未知} 要求 go ${REQ_GO:-未知} → golang feed 分支 $GOLANG_BRANCH"
 rm -rf feeds/packages/lang/golang
-git clone --depth 1 https://github.com/sbwml/packages_lang_golang -b "$GOLANG_BRANCH" feeds/packages/lang/golang
+git clone --depth 1 "$GO_FEED_URL" -b "$GOLANG_BRANCH" feeds/packages/lang/golang
 
 # ========== 2. 修复 Samba36 配置（避免无效参数） ==========
 sed -i 's/invalid/# invalid/g' package/network/services/samba36/files/smb.conf.template
