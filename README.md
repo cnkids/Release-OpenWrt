@@ -46,8 +46,7 @@
 - SSH_ACTIONS: true&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;（SSH远程连接服务，true开,false关）
 - UPLOAD_BIN_DIR: false&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;（上传BIN文件夹到github空,包含（固件+IPK）,跟上传固件二选一即可,true开,false关）
 - UPLOAD_FIRMWARE: true&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;（上传固件到github空,跟上传BIN文件夹二选一即可,true开,false关）
-- UPLOAD_COWTRANSFER: false&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;（上传固件到奶牛网盘,true开,false关）
-- UPLOAD_WETRANSFER: false&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;（上传固件到WETRANSFER网盘,true开,false关）
+- ~~UPLOAD_COWTRANSFER / UPLOAD_WETRANSFER~~&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;（已下线：奶牛快传停服、WeTransfer 的 transfer 工具 panic，产物只走 Release 附件）
 
 # 
 - 定时触发编译说明（[utc时间对照表](https://time.is/UTC)）
